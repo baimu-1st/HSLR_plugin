@@ -2,7 +2,7 @@
 
 本仓库主体以 MIT 许可发布（见 `LICENSE`）。下列组件来自第三方，各自保留原许可与版权。
 
-**作者**：baimudakafei（笔名 CheN.exe）· <https://github.com/baimudakafei/>
+**作者**：baimu-1st（笔名 Chen.exe）· <https://gitee.com/baimu-1st/> · <https://github.com/baimu-1st/>
 
 本项目与第 2 节提到的早期作品「数字快捷键」出自同一作者，该作品当时署名 **Doomsdayer**。
 

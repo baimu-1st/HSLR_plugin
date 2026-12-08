@@ -192,9 +192,11 @@ zig cc -target x86_64-windows-gnu -O2 tests/proxy-smoke.c -o build/proxy-smoke.e
 
 ## 作者
 
-**baimudakafei**（笔名 CheN.exe）· <https://github.com/baimudakafei/>
+**baimu-1st**（笔名 Chen.exe）
+- Gitee：<https://gitee.com/baimu-1st/HSLR_plugin>（主仓库，Issue/PR 优先）
+- GitHub：<https://github.com/baimu-1st/>
 
-问题反馈、功能建议与适配新版游戏的请求，欢迎到 GitHub Issues 提出。
+问题反馈、功能建议与适配新版游戏的请求，欢迎到 Gitee Issues 提出。
 
 ## 许可
 

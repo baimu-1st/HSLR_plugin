@@ -9,10 +9,9 @@ dist/
 *.exp
 *.lib
 
-# ---- 构建缓存 ----
-build/zc/
-build/zgc/
-build/*.log
+# ---- 构建缓存（任意层级的 build/ 目录；zig 缓存单个就有上百 MB）----
+build/
+*.log
 
 # ---- 本地临时 / 分析中间件 ----
 _scratch/
@@ -30,4 +29,5 @@ desktop.ini
 
 # ---- 本工具链的工作目录（若把本仓库当工作区打开会自动生成）----
 .workbuddy/
+_trash/
 _pending-delete/

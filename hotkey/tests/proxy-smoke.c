@@ -107,7 +107,7 @@ int main(int argc, char **argv) {
         CloseHandle(lf);
         /* Check before printing: the print loop splits the buffer in place. */
         check(strstr(text, "Wait Hotkey") != NULL, "log records the Mod banner");
-        check(strstr(text, "Unsupported GameAssembly") != NULL,
+        check(strstr(text, "GameAssembly.dll unreadable") != NULL,
               "refuses to hook when no supported GameAssembly.dll is present");
         check(strstr(text, "nothing is hooked") != NULL, "states explicitly that nothing was hooked");
         check(strstr(text, "binding: space -> wait") != NULL, "log records the parsed binding");

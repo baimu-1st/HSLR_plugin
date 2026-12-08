@@ -1,4 +1,4 @@
-/* Wait Hotkey for The Legend of Fancy Realm Remake (HSLR 2.2.4 / build 25767968).
+/* Wait Hotkey for The Legend of Fancy Realm Remake (HSLR 2.2.7 / build 26239140).
  *
  * Adds a configurable keyboard shortcut for the character action menu buttons
  * ('待机' / Wait by default, bound to Space). Implemented the same way as the
@@ -42,7 +42,7 @@
 #define WK_CONFIG_FILE L"hslr-wait-hotkey.ini"
 /* v2.0.0 整合版：本 DLL 升格为「伞形」主模块，战斗倍速（speedkey）与
  * 属性道具稳定加值（pinattr）作为卫星 DLL 随包分发、由本模块负责装载。 */
-#define WK_VERSION "2.9.0"
+#define WK_VERSION "2.11.6"
 
 /* Accepted GameAssembly.dll builds. Same pair the reference implementation
  * accepts: the stock build and the build patched by the unrelated
@@ -51,11 +51,7 @@
  * NATIVE 恒等路径」。不命中时进入 ADAPTIVE 重定位（见 rva_reloc.h），
  * 只有连锚点都找不回来的功能才降级。 */
 static const char *const wk_accepted_hashes[] = {
-    "1fda3e3add16e97abfd8ced98c24de839f0b079db803ae6f5a7867800fe03f1e",
-    "7333475e7176b1f7395c724470a80fffd08e706295ba58fbbf59f0105e6634f1",
-    "6aea28ddb7951f5df240f2fecc8cb16a79a8ecd0eb1cdc2b1343798a02be198c",
-    "d969e10b94b47d423c701c1dd5fa6986cc8c8c5774519a89b2605fe91285bc09",
-    "b023545ec4bc3bc23bf6193e55bb61e8583173b9dc65b1dec2e452e580296b45"
+    "f6975cf957943a3e9ff038112e9de594b24f51e20f2768bf72760ea2f8ec9bb9"
 };
 
 static HMODULE self, ga;
@@ -88,10 +84,24 @@ static void *(*class_image)(void *);         /* il2cpp_class_get_image */
 static void (*class_init)(void *);           /* il2cpp_runtime_class_init */
 /* 【2.2.0 排障】字段 API：运行时自带布局，免疫 Il2CppClass 结构体漂移 */
 static void *(*ifn_class_get_fields)(void *, void **);
+static void *(*ifn_class_get_parent)(void *); /* 【v2.10.5】沿继承链按名找方法 */
 static const char *(*ifn_field_get_name)(void *);
 static void *(*ifn_field_get_type)(void *);
 static int (*ifn_field_get_offset)(void *);
 static void (*ifn_field_static_get_value)(void *, void *);
+/* 【v2.10.1】GC 句柄 API：menu.h 用 ShowAMenu 钩子捕获的实例取菜单对象，
+ * 必须挂强句柄持有，否则托管对象被回收后裸指针会变野指针。
+ *
+ * 【v2.10.3】★ 句柄宽度必须是 64 位。
+ * 本作的 il2cpp（新 GC）把句柄编成「chunk 指针 + 0x28 + slot*8」，即句柄本身
+ * 就是一个地址（get_target 里 `chunk = handle & ~0x1FFF`）。2.2.7 的托管堆在
+ * 0x1E6x_xxxxxxxx（约 2 TB 址空间），32 位装不下 —— v2.10.2 用 uint32_t 接收，
+ * 高 32 位被截断成 0x00000000C72CC8B8，get_target 顺着野地址读 [chunk+0x20]
+ * 直接 AV（WER: GameAssembly+0x56CD70, c0000005, 故障地址 0xC72CC020）。
+ * 句柄句柄一律 uintptr_t，绝不 uint32_t。 */
+static uintptr_t (*ifn_gchandle_new)(void *, int);
+static void *(*ifn_gchandle_target)(uintptr_t);
+static void (*ifn_gchandle_free)(uintptr_t);
 
 /* 【v2.5.0 适配 build 25470727】用 IL2CPP C API 按名字解析类，取代随构建漂移的
  * metadata-usage 槽地址硬编码（老 0x55a1c00=Game、0x557d328=LogicMgr）。
@@ -101,6 +111,51 @@ static void **(*ifn_domain_assemblies)(void *, size_t *);
 static void *(*ifn_assembly_image)(void *);
 static void *(*ifn_class_from_name)(void *, const char *, const char *);
 
+/* 【v2.10.2】按方法名取托管方法（menu.h 的 wk_method_ptr 用）。 */
+static void *(*ifn_method_from_name)(void *, const char *, int);
+
+/* 【v2.10.2】把 IL2CPP C API 的绑定独立成幂等函数。
+ *
+ * 起因（2026-10-28 实机 v2.10.1「空格完全失效」）：这些指针原先懒绑在
+ * class_by_name() 里，而 class_by_name 只在门检查第 4 步（menu_game_fields）
+ * 才被调用。第一次按键时门检查第 2 步 menu_logic_ready 就要按字段名读
+ * LogicMgr.currentState —— 此时指针还是 NULL，wk_field_offset 直接返回 -1，
+ * 而这个失败又被缓存进 static，门从此永久关死，日志只有一句
+ * "LogicMgr.currentState not found"。
+ *
+ * 教训：绑定必须「谁用谁保证已绑定」，不能依赖调用顺序；解析失败也不能缓存。
+ * 现在 wk_bind_api() 在模块初始化、class_by_name、wk_field_offset、
+ * wk_method_ptr 四处都会调，幂等、零成本。 */
+static int wk_api_bound;
+static void wk_bind_api(void) {
+    if (wk_api_bound) return;
+    wk_api_bound = 1;
+    class_ns = (const char *(*)(void *))(void *)GetProcAddress(ga, "il2cpp_class_get_namespace");
+    class_image = (void *(*)(void *))(void *)GetProcAddress(ga, "il2cpp_class_get_image");
+    class_init = (void (*)(void *))(void *)GetProcAddress(ga, "il2cpp_runtime_class_init");
+    ifn_class_get_fields = (void *(*)(void *, void **))(void *)GetProcAddress(ga, "il2cpp_class_get_fields");
+    ifn_class_get_parent = (void *(*)(void *))(void *)GetProcAddress(ga, "il2cpp_class_get_parent");
+    ifn_field_get_name = (const char *(*)(void *))(void *)GetProcAddress(ga, "il2cpp_field_get_name");
+    ifn_field_get_type = (void *(*)(void *))(void *)GetProcAddress(ga, "il2cpp_field_get_type");
+    ifn_field_get_offset = (int (*)(void *))(void *)GetProcAddress(ga, "il2cpp_field_get_offset");
+    ifn_field_static_get_value =
+        (void (*)(void *, void *))(void *)GetProcAddress(ga, "il2cpp_field_static_get_value");
+    ifn_method_from_name =
+        (void *(*)(void *, const char *, int))(void *)GetProcAddress(ga, "il2cpp_class_get_method_from_name");
+    ifn_gchandle_new =
+        (uintptr_t (*)(void *, int))(void *)GetProcAddress(ga, "il2cpp_gchandle_new");
+    ifn_gchandle_target =
+        (void *(*)(uintptr_t))(void *)GetProcAddress(ga, "il2cpp_gchandle_get_target");
+    ifn_gchandle_free =
+        (void (*)(uintptr_t))(void *)GetProcAddress(ga, "il2cpp_gchandle_free");
+    ifn_domain_get = (void *(*)(void))(void *)GetProcAddress(ga, "il2cpp_domain_get");
+    ifn_domain_assemblies =
+        (void **(*)(void *, size_t *))(void *)GetProcAddress(ga, "il2cpp_domain_get_assemblies");
+    ifn_assembly_image = (void *(*)(void *))(void *)GetProcAddress(ga, "il2cpp_assembly_get_image");
+    ifn_class_from_name =
+        (void *(*)(void *, const char *, const char *))(void *)GetProcAddress(ga, "il2cpp_class_from_name");
+}
+
 /* 按 namespace+name 在全部已装载程序集里找类；只缓存成功命中，
  * 失败返回 NULL、下一帧自动重试（调用方本就有 NULL 失败路径）。 */
 static void *class_by_name(const char *ns, const char *name) {
@@ -108,25 +163,7 @@ static void *class_by_name(const char *ns, const char *name) {
         { "", "Game" }, { "", "LogicMgr" },
     };
     static void *cache[2];
-    static int bound;
-    if (!bound) {
-        bound = 1;
-        class_ns = (const char *(*)(void *))GetProcAddress(ga, "il2cpp_class_get_namespace");
-        class_image = (void *(*)(void *))GetProcAddress(ga, "il2cpp_class_get_image");
-        class_init = (void (*)(void *))GetProcAddress(ga, "il2cpp_runtime_class_init");
-        ifn_class_get_fields = (void *(*)(void *, void **))GetProcAddress(ga, "il2cpp_class_get_fields");
-        ifn_field_get_name = (const char *(*)(void *))GetProcAddress(ga, "il2cpp_field_get_name");
-        ifn_field_get_type = (void *(*)(void *))GetProcAddress(ga, "il2cpp_field_get_type");
-        ifn_field_get_offset = (int (*)(void *))GetProcAddress(ga, "il2cpp_field_get_offset");
-        ifn_field_static_get_value =
-            (void (*)(void *, void *))GetProcAddress(ga, "il2cpp_field_static_get_value");
-        ifn_domain_get = (void *(*)(void))GetProcAddress(ga, "il2cpp_domain_get");
-        ifn_domain_assemblies =
-            (void **(*)(void *, size_t *))GetProcAddress(ga, "il2cpp_domain_get_assemblies");
-        ifn_assembly_image = (void *(*)(void *))GetProcAddress(ga, "il2cpp_assembly_get_image");
-        ifn_class_from_name =
-            (void *(*)(void *, const char *, const char *))GetProcAddress(ga, "il2cpp_class_from_name");
-    }
+    wk_bind_api();
     for (unsigned i = 0; i < 2; i++)
         if (!strcmp(ns, wanted[i].ns) && !strcmp(name, wanted[i].name) && cache[i])
             return cache[i];
@@ -164,11 +201,11 @@ static void *class_by_name(const char *ns, const char *name) {
  * resolves metadata without forcing the game's business static constructor.
  * Low addresses are valid allocations and must not be rejected by magnitude. */
 static void *resolved_class(uintptr_t slot) {
-    FN(0x536FB0, void, void *)((BYTE *)ga + slot);
+    FN(0x538100, void, void *)((BYTE *)ga + slot);
     void *c = PTR(ga, slot);
     return c && !((uintptr_t)c & 7) ? c : NULL;
 }
-static void *ready_class_slot(uintptr_t slot) {
+static HSLR_MAYBE_UNUSED void *ready_class_slot(uintptr_t slot) {
     void *c = resolved_class(slot);
     return c && VAL(int, c, 0xe4) != 0 ? c : NULL;
 }
@@ -258,6 +295,9 @@ static bool check_fingerprints(void) {
 static bool il2cpp_ready(void) {
     class_name = (const char *(*)(void *))(void *)GetProcAddress(ga, "il2cpp_class_get_name");
     if (!class_name) logmsg("Missing il2cpp_class_get_name; Mod inactive");
+    /* 【v2.10.2】初始化即绑定全部 il2cpp C API，不再等到门检查第 4 步
+     * （class_by_name 首次被调用）才绑 —— 顺序依赖会让上游按名解析拿到 NULL。 */
+    wk_bind_api();
     return class_name != NULL;
 }
 
@@ -349,7 +389,7 @@ static void read_mods(void) {
     int seen_count = 0;
     char seen_ids[400] = "";
     void *fb_mod = NULL;   /* 【v2.5.4 自愈】白名单 ID 命中的条目（仅 reason==4 时采用） */
-    void *t = FN(0xC76810, void *, void *)(NULL);
+    void *t = FN(0xC84630, void *, void *)(NULL);
     if (t) {
         void *l = PTR(t, 0x18);
         reason = 2;
@@ -480,8 +520,8 @@ static bool key_primed;
 
 static bool modifier_held(uintptr_t ga_, void *keyboard, int key) {
     if (!keyboard) return false;
-    void *control = ((void *(*)(void *, int, void *))(ga_ + rva_of(0x39F3E20)))(keyboard, key, 0);
-    return control && ((bool (*)(void *, void *))(ga_ + rva_of(0x39A2A20)))(control, 0);
+    void *control = ((void *(*)(void *, int, void *))(ga_ + rva_of(0x39FC120)))(keyboard, key, 0);
+    return control && ((bool (*)(void *, void *))(ga_ + rva_of(0x39AAD10)))(control, 0);
 }
 
 /* Poll once per game frame. passing focused=false clears the reader so an
@@ -492,7 +532,7 @@ static WKKeyState keys_poll(uintptr_t ga_, bool focused) {
         key_primed = false;
         return out;
     }
-    void *keyboard = ((void *(*)(void *))(ga_ + rva_of(0x39F3FB0)))(0);
+    void *keyboard = ((void *(*)(void *))(ga_ + rva_of(0x39FC2B0)))(0);
     if (!keyboard) {
         key_primed = false;
         return out;
@@ -501,10 +541,10 @@ static WKKeyState keys_poll(uintptr_t ga_, bool focused) {
     unsigned actions = 0;
     for (int i = 0; i < config.count; ++i) {
         int code = config.bindings[i].key;
-        void *control = ((void *(*)(void *, int, void *))(ga_ + rva_of(0x39F3E20)))(keyboard, code, 0);
+        void *control = ((void *(*)(void *, int, void *))(ga_ + rva_of(0x39FC120)))(keyboard, code, 0);
         if (!control) continue;
-        bool held = ((bool (*)(void *, void *))(ga_ + rva_of(0x39A2A20)))(control, 0);
-        bool edge = ((bool (*)(void *, void *))(ga_ + rva_of(0x39A2AF0)))(control, 0);
+        bool held = ((bool (*)(void *, void *))(ga_ + rva_of(0x39AAD10)))(control, 0);
+        bool edge = ((bool (*)(void *, void *))(ga_ + rva_of(0x39AADE0)))(control, 0);
         if (held || (edge && key_primed)) actions |= 1u << config.bindings[i].action;
     }
     out.shift = modifier_held(ga_, keyboard, 51) || modifier_held(ga_, keyboard, 52);
@@ -655,10 +695,14 @@ static unsigned action_label(unsigned held7) {
 
 static void hk_input_update(void *input, void *method) {
     orig_input_update(input, method);
-    uint32_t frame = FN(0x3FFA550, uint32_t, void *)(NULL);
+    uint32_t frame = FN(0x4002840, uint32_t, void *)(NULL);
     if (input_frame_seen && frame == last_input_frame) return;
     input_frame_seen = true;
     last_input_frame = frame;
+
+    /* 【v2.10.7】派发探针的逐帧观察点：看 FSM 动作槽（-1 空闲/7 待机）何时
+     * 被消费，区分「OnClickXxx 内部检查拦截」vs「写入后 FSM 没消费」。 */
+    menu_probe_tick();
 
     config_maybe_reload();
     /* 【v2.3.0 分功能总控】功能有效开关 = 游戏内条目开关 && ini [features]。
@@ -742,7 +786,7 @@ static bool addhook(uintptr_t rva, void *fn, void **original) {
  *     功能，绝不影响待机快捷键本身；
  *   - 本模块自身指纹校验失败时仍会装载卫星 —— 三方指纹表各不相同，
  *     卫星能过就还能用，互不拖累；
- *   - 卫星与本模块钩同一对输入函数（0x65A4E0/0x657A40），MinHook 跳板
+ *   - 卫星与本模块钩同一对输入函数（0x65C3A0/0x659900），MinHook 跳板
  *     按创建顺序自然链式转发，与多 Mod 各装一份时的现状行为一致。
  * Java 类比：主应用启动完成后按需装载可选模块，模块失败不回滚主应用。 */
 /* 【v2.0.3】卫星指针的声明在输入钩子区（sk_frame_tick_fn 等），此处只负责装载。 */
@@ -769,19 +813,19 @@ static void load_satellites(void) {
             continue;
         }
         if (!strcmp(sats[i].label, "battle-speed")) {
-            sk_frame_tick_fn = (void (*)(void))GetProcAddress(mod, "sk_frame_tick");
-            sk_input_focus_fn = (void (*)(void))GetProcAddress(mod, "sk_input_focus");
+            sk_frame_tick_fn = (void (*)(void))(void *)GetProcAddress(mod, "sk_frame_tick");
+            sk_input_focus_fn = (void (*)(void))(void *)GetProcAddress(mod, "sk_input_focus");
             logmsg("Satellite %s loaded: %ls (frame tick %s)",
                    sats[i].label, sats[i].file, sk_frame_tick_fn ? "ok" : "MISSING");
         } else if (!strcmp(sats[i].label, "gold-hand")) {
             /* 【v2.4.0 新增】金之手卫星（数据钳值，导出 gh_frame_tick/gh_input_focus） */
-            gh_frame_tick_fn = (void (*)(void))GetProcAddress(mod, "gh_frame_tick");
-            gh_input_focus_fn = (void (*)(int))GetProcAddress(mod, "gh_input_focus");
+            gh_frame_tick_fn = (void (*)(void))(void *)GetProcAddress(mod, "gh_frame_tick");
+            gh_input_focus_fn = (void (*)(int))(void *)GetProcAddress(mod, "gh_input_focus");
             logmsg("Satellite %s loaded: %ls (frame tick %s)",
                    sats[i].label, sats[i].file, gh_frame_tick_fn ? "ok" : "MISSING");
         } else {
-            pa_frame_tick_fn = (void (*)(void))GetProcAddress(mod, "pa_frame_tick");
-            pa_input_focus_fn = (void (*)(int))GetProcAddress(mod, "pa_input_focus");
+            pa_frame_tick_fn = (void (*)(void))(void *)GetProcAddress(mod, "pa_frame_tick");
+            pa_input_focus_fn = (void (*)(int))(void *)GetProcAddress(mod, "pa_input_focus");
             logmsg("Satellite %s loaded: %ls (frame tick %s)",
                    sats[i].label, sats[i].file, pa_frame_tick_fn ? "ok" : "MISSING");
         }
@@ -799,7 +843,7 @@ static DWORD WINAPI worker(void *unused) {
     (void)unused;
     hslr_log_open(WK_LOG_FILE);
     logmsg("HSLR Wait Hotkey + Auto-Approach %s; umbrella d3d11.dll "
-           "(all-in-one: + battle speed + pinattr + gold hand); game 2.2.4 / build 25767968",
+           "(all-in-one: + battle speed + pinattr + gold hand); game 2.2.7 / build 26239140",
            WK_VERSION);
     hslr_log_self_path();
     /* 卫星装载放在本模块一切自检之前：三方指纹表各不相同，本模块校验
@@ -837,9 +881,9 @@ static DWORD WINAPI worker(void *unused) {
     }
     if (rva_mode == RVA_MODE_NATIVE) {
         /* 构建未变：保持 v2.8.0 的原始行为 —— 三条钩子任一失败即整体放弃。 */
-        if (!addhook(0x65A4E0, hk_input_update, (void **)&orig_input_update) ||
-            !addhook(0x657A40, hk_input_focus, (void **)&orig_input_focus) ||
-            !addhook(0x93B290, hk_menu_show, (void **)&orig_menu_show) ||
+        if (!addhook(0x65C3A0, hk_input_update, (void **)&orig_input_update) ||
+            !addhook(0x659900, hk_input_focus, (void **)&orig_input_focus) ||
+            !addhook(0x947B50, hk_menu_show, (void **)&orig_menu_show) ||
             MH_EnableHook(MH_ALL_HOOKS) != MH_OK) {
             MH_DisableHook(MH_ALL_HOOKS);
             MH_Uninitialize();
@@ -849,14 +893,14 @@ static DWORD WINAPI worker(void *unused) {
     } else {
         /* 【v2.9.0 单点降级】只为解析成功的锚点挂钩。输入帧钩是卫星唯一的
          * 驱动源，缺它就没意义；其余两个缺哪个只损失对应能力。 */
-        if (!addhook(0x65A4E0, hk_input_update, (void **)&orig_input_update)) {
+        if (!addhook(0x65C3A0, hk_input_update, (void **)&orig_input_update)) {
             logmsg("reloc: input-tick anchor unavailable; Mod inactive");
             MH_Uninitialize();
             return 0;
         }
-        if (!addhook(0x657A40, hk_input_focus, (void **)&orig_input_focus))
+        if (!addhook(0x659900, hk_input_focus, (void **)&orig_input_focus))
             logmsg("reloc: focus anchor unavailable; focus changes are no longer forwarded");
-        if (!addhook(0x93B290, hk_menu_show, (void **)&orig_menu_show))
+        if (!addhook(0x947B50, hk_menu_show, (void **)&orig_menu_show))
             logmsg("reloc: AMenu-show anchor unavailable; menu-open tracking degraded");
         if (MH_EnableHook(MH_ALL_HOOKS) != MH_OK) {
             MH_DisableHook(MH_ALL_HOOKS);
@@ -867,7 +911,7 @@ static DWORD WINAPI worker(void *unused) {
     }
     /* 【2.2.0 适配】LogicMgr$$Update 实例捕获 hook：非致命，失败只退化菜单门。
      * 注意它在 MH_EnableHook(MH_ALL_HOOKS) 之后创建，必须显式 Enable。 */
-    uintptr_t lg_rva = rva_of(0x668DD0);
+    uintptr_t lg_rva = rva_of(0x671C70);
     MH_STATUS lg_st = lg_rva ? MH_CreateHook((BYTE *)ga + lg_rva, hk_logicmgr_update,
                                              (void **)&orig_logicmgr_update)
                              : MH_ERROR_NOT_EXECUTABLE;

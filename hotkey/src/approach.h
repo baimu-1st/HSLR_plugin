@@ -36,26 +36,26 @@
 /* Direct-call RVAs (all fingerprint-gated at startup)                  */
 /* ------------------------------------------------------------------ */
 
-#define AP_RVA_GET_CUR_ENTITY_ID  0x7FE260 /* StageManager$$get_CurEntityId (returns 64-bit id as stored) */
-#define AP_RVA_GET_CUR_CHAR_ENT   0x7FE0D0 /* StageManager$$get_CurCharEntity（主指纹表锚点，approach 直接引用） */
-#define AP_RVA_GET_TURN_ID        0x7FE810 /* StageManager$$get_TurnId */
-#define AP_RVA_GET_CUR_CHUNK      0x7FE190 /* StageManager$$get_CurEntityChunkId */
-#define AP_RVA_CUR_MOVE_TO        0x7DF280 /* StageManager$$CurEntityMoveTo(toChunkId, waitWalk, follow) */
+#define AP_RVA_GET_CUR_ENTITY_ID  0x808860 /* StageManager$$get_CurEntityId (returns 64-bit id as stored) */
+#define AP_RVA_GET_CUR_CHAR_ENT   0x8086D0 /* StageManager$$get_CurCharEntity（主指纹表锚点，approach 直接引用） */
+#define AP_RVA_GET_TURN_ID        0x808E10 /* StageManager$$get_TurnId */
+#define AP_RVA_GET_CUR_CHUNK      0x808790 /* StageManager$$get_CurEntityChunkId */
+#define AP_RVA_CUR_MOVE_TO        0x7E9800 /* StageManager$$CurEntityMoveTo(toChunkId, waitWalk, follow) */
 /* 【2026-09-21 实测复盘】官方点击移动的前置三连 + 移动力（Player.log 实锤
  * "計算出來的路徑爲空, fromChunkId:45, toChunkId:230, moveRange:8"——
  * dest 超出移动力则 CalcMovePath 返回空、移动被取消）。 */
-#define AP_RVA_GET_MOVE           0x7717C0 /* CharEntity$$get_Move —— 本回合移动力 */
-#define AP_RVA_FSM_SET_MOVE_TO    0x9BB640 /* Fsm_StageData$$SetEntityMoveToChunkId(chunkId) */
-#define AP_RVA_FSM_PUSH_MOVE      0x9BAE30 /* Fsm_StageData$$PushMoveState(frmChunkId, toChunkId) */
+#define AP_RVA_GET_MOVE           0x77AEA0 /* CharEntity$$get_Move —— 本回合移动力 */
+#define AP_RVA_FSM_SET_MOVE_TO    0x9C7E40 /* Fsm_StageData$$SetEntityMoveToChunkId(chunkId) */
+#define AP_RVA_FSM_PUSH_MOVE      0x9C7630 /* Fsm_StageData$$PushMoveState(frmChunkId, toChunkId) */
 /* FsmState_Move$$handleMoveAsync 已弃用：async 方法直接调用不执行（见 pending_tick 注释）。 */
-#define AP_RVA_GET_MOVE_TO_PATH   0x7E90F0 /* StageManager$$GetMoveToPath(entityId, toChunkId, moveRange) */
-#define AP_RVA_MOVE_RANGE_CHUNKS  0x7C31F0 /* AIUtils$$GetMoveRangeChunkId(entityId, moveRange, canfly, camp) */
-#define AP_RVA_MOVE_RANGE_CHUNKS2 0x7C2940 /* AIUtils$$GetMoveRangeChunkId2(entityId, moveRange, canfly, camp) */
-#define AP_RVA_ENT_BY_CHUNK       0x7E6430 /* StageManager$$GetCharEntityByChunkId(chunkId, filtFlags) */
-#define AP_RVA_GET_CHUNK_ID       0x771570 /* CharEntity$$get_ChunkId */
-#define AP_RVA_GET_CAN_FLY        0x771560 /* CharEntity$$get_CanFly */
-/* AIUtils$$FindTarget(0x7C2680) / AIUtils$$GetTarEntityListbyFilt(0x7C4700) /
- * CharEntity$$IsPlayerCamp(0x76B550) 早期版本曾在此直接调用，现行流程改用
+#define AP_RVA_GET_MOVE_TO_PATH   0x7F3690 /* StageManager$$GetMoveToPath(entityId, toChunkId, moveRange) */
+#define AP_RVA_MOVE_RANGE_CHUNKS  0x7CD650 /* AIUtils$$GetMoveRangeChunkId(entityId, moveRange, canfly, camp) */
+#define AP_RVA_MOVE_RANGE_CHUNKS2 0x7CCDA0 /* AIUtils$$GetMoveRangeChunkId2(entityId, moveRange, canfly, camp) */
+#define AP_RVA_ENT_BY_CHUNK       0x7F09D0 /* StageManager$$GetCharEntityByChunkId(chunkId, filtFlags) */
+#define AP_RVA_GET_CHUNK_ID       0x77ac50 /* CharEntity$$get_ChunkId */
+#define AP_RVA_GET_CAN_FLY        0x77ac40 /* CharEntity$$get_CanFly */
+/* AIUtils$$FindTarget(0x7CCAE0) / AIUtils$$GetTarEntityListbyFilt(0x7CEB60) /
+ * CharEntity$$IsPlayerCamp(0x774C30) 早期版本曾在此直接调用，现行流程改用
  * 游戏自己的目标选择；这三个地址仍由 fingerprints_auto.h 逐点校验（构建
  * 一致性），所以不在这里重复定义。 */
 
@@ -128,7 +128,7 @@ static void *ap_il_fn(const char *name) {
 /* il2cpp_type_get_name 返回的字符串用 il2cpp_free 释放；导出缺失时静默跳过。 */
 static void il2cpp_free_name(char *p) {
     static void (*fn)(void *);
-    if (!fn) fn = (void (*)(void *))GetProcAddress(ga, "il2cpp_free");
+    if (!fn) fn = (void (*)(void *))(void *)GetProcAddress(ga, "il2cpp_free");
     if (fn && p) fn(p);
 }
 
@@ -408,6 +408,7 @@ static void ap_cleanup(void) {
 /* ------------------------------------------------------------------ */
 
 static int ap_should_act(void *stage, void *actor) {
+    (void)actor;   /* 形参暂未使用，保留以维持调用点签名 */
     ap_probe_stage_fields(stage);       /* one-shot metadata dump per battle */
     int64_t curEnt = FN(AP_RVA_GET_CUR_ENTITY_ID, int64_t, void *, void *)(stage, NULL);
     if (!curEnt) return -1;
@@ -696,7 +697,7 @@ static void ap_menu_tick(void *input) {
     ap_pending_dest = target;                   /* 复用为"目标敌人 chunk" */
     ap_pending_at = GetTickCount64();
     ap_state = AP_STATE_PENDING_CLICK;
-    FN(0xA86FB0, void, void *, void *)(btn, NULL);  /* native click pipeline */
+    FN(0xA95D90, void, void *, void *)(btn, NULL);  /* native click pipeline */
     VAL(bool, input, 0x17D) = true;                 /* mark input consumed  */
     logmsg("Approach: move button clicked, target enemy chunk=%d (actor turn=%d)", target, ap_actor_turn);
 }

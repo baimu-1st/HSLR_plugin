@@ -25,8 +25,8 @@ $ErrorActionPreference = 'Stop'
 $AppId      = '4030150'
 $GameExe    = 'HSLR.exe'
 $ModName    = '待机快捷键'
-$ModVersion = '2.9.0'          # 新建条目时写进 mod.json 的版本（须与 entry\mod.json 一致）
-$ToolVersion= '2.9.0'          # 本工具 / 打包版本号
+$ModVersion = '2.11.6'          # 新建条目时写进 mod.json 的版本（须与 entry\mod.json 一致）
+$ToolVersion= '2.11.6'          # 本工具 / 打包版本号
 $DefaultModId = 'hslr-wait-hotkey'
 # 与 DLL（src/waitkey.c 的 wk_accepted_hashes）保持同步：
 $AcceptedGa = @(
@@ -578,7 +578,7 @@ function New-ModJson([string]$author, [string]$modId) {
     'manage.cmd 选卸载会把 DLL、配置和本条目一起移走（先备份到工具目录 backup\）。'
     ''
     '【版本】'
-    "Mod：$ModVersion｜游戏：2.2.4｜Windows x64"
+    "Mod：$ModVersion｜游戏：2.2.7｜Windows x64"
   ) -join "`n")
   $payload = [ordered]@{
     modId = $modId; name = $ModName; version = $ModVersion
@@ -931,9 +931,9 @@ function Invoke-Doctor {
     if (Test-Path -LiteralPath $gaDll) {
       $digest = Sha256 $gaDll
       if ($AcceptedGa -contains $digest) {
-        Write-Info '[3] 游戏版本  OK —— 是本 Mod 支持的 2.2.4（build 25767968）'
+        Write-Info '[3] 游戏版本  OK —— 是本 Mod 支持的 2.2.4（build 26239140）'
       } else {
-        Write-Info '[3] 游戏版本  !! 不是本 Mod 支持的 2.2.4（build 25767968）'
+        Write-Info '[3] 游戏版本  !! 不是本 Mod 支持的 2.2.4（build 26239140）'
         Write-Info "    你机器的 GameAssembly.dll SHA256 = $digest"
         $issues += '游戏版本不受支持（游戏更新过/版本不同）。DLL 会安静地不生效，这是刻意的安全设计。' +
                    '把上面那行 SHA256 发给作者，确认能不能为新版本适配；或先回退游戏版本'

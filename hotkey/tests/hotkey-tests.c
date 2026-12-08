@@ -153,8 +153,8 @@ static void test_mod_id(void) {
 
     char plain[] = "[hotkeys]\nspace = wait\n";
     wk_config_parse(&c, plain);
-    check(id_is(&c, "hslr-wait-hotkey"), "id defaults to hslr-wait-hotkey");
-    check(c.mod_id_chars == 16, "default id is 16 UTF-16 units");
+    check(id_is(&c, "待机快捷键"), "id defaults to the Chinese id");
+    check(c.mod_id_chars == 5, "default id is 5 UTF-16 units");
 
     char custom[] = "[options]\nmod_id = my-wait-mod\n";
     wk_config_parse(&c, custom);
@@ -174,7 +174,7 @@ static void test_mod_id(void) {
 
     char blank[] = "[options]\nmod_id =\n";
     wk_config_parse(&c, blank);
-    check(id_is(&c, "hslr-wait-hotkey"), "blank id falls back to the default");
+    check(id_is(&c, "待机快捷键"), "blank id falls back to the default");
     check(c.errors == 1, "blank id counted as an error");
 
     char toolong[256];
@@ -182,13 +182,13 @@ static void test_mod_id(void) {
     for (int i = 0; i < 80; ++i) strcat(toolong, "x");
     strcat(toolong, "\n");
     wk_config_parse(&c, toolong);
-    check(id_is(&c, "hslr-wait-hotkey"), "oversized id falls back to the default");
+    check(id_is(&c, "待机快捷键"), "oversized id falls back to the default");
     check(c.errors == 1, "oversized id counted as an error");
 
     /* A stale .ini from an older build simply has no mod_id line. */
     char legacy[] = "[options]\nforce_enable = 1\n";
     wk_config_parse(&c, legacy);
-    check(id_is(&c, "hslr-wait-hotkey"), "missing id keeps the default");
+    check(id_is(&c, "待机快捷键"), "missing id keeps the default");
     check(c.force_enable && c.errors == 0, "legacy file still parses cleanly");
 }
 
@@ -208,7 +208,7 @@ static void test_round_trip(void) {
     check(c.require_no_modifier, "generated file requires no modifier");
     check(!c.verbose_log, "generated file keeps verbose logging off");
     check(!c.force_enable, "generated file does not force-enable");
-    check(id_is(&c, "hslr-wait-hotkey"), "generated file names the default mod id");
+    check(id_is(&c, "待机快捷键"), "generated file names the default mod id");
     check(c.errors == 0, "generated file has no parse errors");
 
     DeleteFileW(path);

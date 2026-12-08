@@ -303,6 +303,25 @@ static void rva_resolve_all(void) {
                     a->name, (unsigned)truth, (unsigned)found,
                     selftest ? ", selftest" : "");
         } else {
+            /* 窗口自适应：±256KB 内零命中时，官方可能把整段代码搬走了
+             * （实测 2.2.4→2.2.7 有函数挪了 ~8MB）。放宽到整个可执行段
+             * 重扫一次；判据不变（仍只认唯一命中），噪声多命中照样拒绝。 */
+            if (hits == 0 && !selftest) {
+                uintptr_t saved = rva_window;
+                int hits2;
+                rva_window = 0x7FFFFFFFu;   /* 2GB：query<window ⇒ wlo=0，覆盖全段 */
+                hits2 = rva_scan(a, query, &found);
+                rva_window = saved;
+                rva_scan_hits_total += hits2 > 0 ? hits2 : 0;
+                if (hits2 == 1) {
+                    rva_slot[i] = found;
+                    rva_state[i] = RVA_ST_SCANNED;
+                    RVA_LOG("reloc ok(widened) %-36s %X -> %X (hits=1, full-segment rescan)",
+                            a->name, (unsigned)truth, (unsigned)found);
+                    continue;
+                }
+                hits = hits2;
+            }
             rva_slot[i] = 0;
             rva_state[i] = RVA_ST_FAILED;
             ++rva_failed_count;

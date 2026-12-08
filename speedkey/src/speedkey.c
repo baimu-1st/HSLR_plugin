@@ -1,4 +1,4 @@
-/* Speed Hotkey for The Legend of Fancy Realm Remake (HSLR 2.2.4 / build 25767968).
+/* Speed Hotkey for The Legend of Fancy Realm Remake (HSLR 2.2.7 / build 26239140).
  *
  * Adds +/- keys (main row and numpad) that step the game's base speed
  * through a configurable ladder (default 1 / 2 / 5 / 10) while a fight
@@ -323,17 +323,13 @@
 
 #define SK_LOG_FILE L"hslr-speed-hotkey.log"
 #define SK_CONFIG_FILE L"hslr-speed-hotkey.ini"
-#define SK_VERSION "1.1.25"
+#define SK_VERSION "1.1.26"
 
 /* Accepted GameAssembly.dll builds. Same pair the wait-hotkey mod accepts:
  * the stock build and the build patched by the unrelated "nightmare
  * randomiser" Mod. Anything else disables the Mod entirely. */
 static const char *const sk_accepted_hashes[] = {
-    "1fda3e3add16e97abfd8ced98c24de839f0b079db803ae6f5a7867800fe03f1e",
-    "7333475e7176b1f7395c724470a80fffd08e706295ba58fbbf59f0105e6634f1",
-    "6aea28ddb7951f5df240f2fecc8cb16a79a8ecd0eb1cdc2b1343798a02be198c",
-    "d969e10b94b47d423c701c1dd5fa6986cc8c8c5774519a89b2605fe91285bc09",
-    "b023545ec4bc3bc23bf6193e55bb61e8583173b9dc65b1dec2e452e580296b45"
+    "f6975cf957943a3e9ff038112e9de594b24f51e20f2768bf72760ea2f8ec9bb9"
 };
 
 static HMODULE self, ga;
@@ -1834,7 +1830,7 @@ static void *m_is_other_ui;      /* BigMapLogic.IsOtherUIVisible() */
 static bool in_scope(void) {
     void *manager = logic_mgr_instance();
     if (!manager) return false;
-    void *logic = FN(0x669160, void *, void *, void *)(manager, NULL);
+    void *logic = FN(0x672130, void *, void *, void *)(manager, NULL);
     if (!logic) return false;
     void *k = PTR(logic, 0);
     cached_logic_inst = logic;
@@ -2400,7 +2396,7 @@ static void read_mods(void) {
     int seen_count = 0;
     char seen_ids[400] = "";
     void *fb_mod = NULL;   /* 【v2.3.0】回退白名单命中的第一个条目 */
-    void *t = FN(0xC76810, void *, void *)(NULL);
+    void *t = FN(0xC84630, void *, void *)(NULL);
     if (t) {
         void *l = PTR(t, 0x18);
         reason = 2;
@@ -2504,8 +2500,8 @@ static bool key_primed;
 
 static bool modifier_held(uintptr_t ga_, void *keyboard, int key) {
     if (!keyboard) return false;
-    void *control = ((void *(*)(void *, int, void *))(ga_ + rva_of(0x39F3E20)))(keyboard, key, 0);
-    return control && ((bool (*)(void *, void *))(ga_ + rva_of(0x39A2A20)))(control, 0);
+    void *control = ((void *(*)(void *, int, void *))(ga_ + rva_of(0x39FC120)))(keyboard, key, 0);
+    return control && ((bool (*)(void *, void *))(ga_ + rva_of(0x39AAD10)))(control, 0);
 }
 
 /* Poll once per game frame. passing focused=false clears the reader so an
@@ -2517,7 +2513,7 @@ static SKKeyState keys_poll(uintptr_t ga_, bool focused) {
         key_primed = false;
         return out;
     }
-    void *keyboard = ((void *(*)(void *))(ga_ + rva_of(0x39F3FB0)))(0);
+    void *keyboard = ((void *(*)(void *))(ga_ + rva_of(0x39FC2B0)))(0);
     if (!keyboard) {
         key_primed = false;
         return out;
@@ -2526,9 +2522,9 @@ static SKKeyState keys_poll(uintptr_t ga_, bool focused) {
     unsigned actions = 0;
     for (int i = 0; i < config.count; ++i) {
         int code = config.bindings[i].key;
-        void *control = ((void *(*)(void *, int, void *))(ga_ + rva_of(0x39F3E20)))(keyboard, code, 0);
+        void *control = ((void *(*)(void *, int, void *))(ga_ + rva_of(0x39FC120)))(keyboard, code, 0);
         if (!control) continue;
-        bool edge = ((bool (*)(void *, void *))(ga_ + rva_of(0x39A2AF0)))(control, 0);
+        bool edge = ((bool (*)(void *, void *))(ga_ + rva_of(0x39AADE0)))(control, 0);
         if (edge && key_primed) actions |= 1u << config.bindings[i].action;
     }
     out.shift = modifier_held(ga_, keyboard, 51) || modifier_held(ga_, keyboard, 52);
@@ -3004,7 +3000,7 @@ static void osd_tick(void) {
 
 static bool input_frame_seen;
 static uint32_t last_input_frame;
-/* v2.0.3 整合：输入对（0x65A4E0/0x657a40）钩子收归伞形 DLL 独占——三个独立
+/* v2.0.3 整合：输入对（0x65C3A0/0x659900）钩子收归伞形 DLL 独占——三个独立
  * MinHook 实例并行钩同一目标地址，目标上最终只有一个 JMP，最后写入者的
  * detour 存活、其余静默失效（v2.0.2 实机实锤：待机/倍速全部无效）。
  * 本模块的焦点/每帧逻辑改由伞形经导出函数 sk_input_focus / sk_frame_tick 驱动。 */
@@ -3028,7 +3024,7 @@ static bool sk_reloc_ok = false;
 
 __declspec(dllexport) void sk_frame_tick(void) {
     if (!sk_reloc_ok) return;
-    uint32_t frame = FN(0x3FFA550, uint32_t, void *)(NULL);
+    uint32_t frame = FN(0x4002840, uint32_t, void *)(NULL);
     if (input_frame_seen && frame == last_input_frame) return;
     input_frame_seen = true;
     last_input_frame = frame;
@@ -3115,7 +3111,7 @@ __attribute__((unused)) static bool addhook(uintptr_t rva, void *fn, void **orig
 static DWORD WINAPI worker(void *unused) {
     (void)unused;
     hslr_log_open(SK_LOG_FILE);
-    logmsg("HSLR Speed Hotkey %s; independent d3d11.dll; game 2.2.4 / build 25767968", SK_VERSION);
+    logmsg("HSLR Speed Hotkey %s; independent d3d11.dll; game 2.2.7 / build 26239140", SK_VERSION);
     hslr_log_self_path();
     config_setup();
     sk_fallback_init();           /* 【v2.3.0】modId 自愈白名单（静态 UTF-8 → UTF-16） */

@@ -1,5 +1,5 @@
 /* GoldHand - 100% hit rate & 1-stamina cost for Hanks' "金之手" skill family
- * in The Legend of Fancy Realm Remake (HSLR 2.2.4 / build 25767968).
+ * in The Legend of Fancy Realm Remake (HSLR 2.2.7 / build 26239140).
  *
  * 需求（2026-09-22，用户拍板）：
  *   汉克斯的「金之手」（偷窃技能）命中率 90% → 100%，气力消耗 3 格 → 1 格；
@@ -24,7 +24,7 @@
  *   而 _rand100/_rand 的实现在 NormalRandPolicy (0xC7DDC0)：
  *       return UnityEngine.Random.Range(0, 100) < prob     // 半开区间 → 0..99
  *   ⇒ prob/hitRatio **≥ 100 时恒真**。问题出在 _calcHitRatio 的公式本身
- *     (0x8DC840 反汇编)：
+ *     (0x8E7140 反汇编)：
  *       if (HitRatio <= 100)  result = clamp(HitRatio+修正,20,100) + 物命 - 闪避
  *       if (HitRatio >  100)  result = (HitRatio - 100) + clamp(...) + 物命 - 闪避
  *   即 HitRatio=100 时仍会被对方的 DodgeRatio 扣下去（下限 10）→ 实测就 miss。
@@ -37,7 +37,7 @@
  *
  * === v1.0.3：金之手是偷窃技能，还有第二道判定 ===
  *   DesMagic 3601/3801 的 MagicFunc=50（偷窃系）且无任何伤害字段 → 金之手
- *   不造成伤害，它做的事在 CombatUtils.DoMagicFunc_StealItem (0x8D7C40)：
+ *   不造成伤害，它做的事在 CombatUtils.DoMagicFunc_StealItem (0x8E2630)：
  *       for (每个道具) { prob = atkFightAttr.StealRatio + desItem[+0x78] + 10;
  *                        if (CombatUtils._rand100(prob)) { 偷到！break; } }
  *   其中 desItem[+0x78] 按 DesItem 的字段布局就是 GetRatio（第 20 个实例字段，
@@ -67,13 +67,15 @@
  *   v1.0.1 假设「TableMgr 里存在一个类型为 TableMgr 的静态字段」，实机日志
  *   直接打脸（resolve: TableMgr static singleton field not found），于是补丁
  *   一个值都没钳上。真实入口是游戏自己的访问器（都是「取个字段就返回」）：
- *     Game$$get_TableMgr()        0xC76C40  静态、无参    → TableMgr
- *     TableMgr$$get_Tables()      0x842180  实例(TableMgr) → cfg.Tables
- *     cfg.Tables$$get_TbSkill()   0x63F2B0  实例(Tables)   → TbSkill (= [tables+0x40])
- *     cfg.Tables$$get_TbMagic()   0x601AF0  实例(Tables)   → TbMagic (= [tables+0x38])
+ *     Game$$get_TableMgr()        0xC84A60  静态、无参    → TableMgr
+ *     TableMgr$$get_Tables()      0x84c850  实例(TableMgr) → cfg.Tables
+ *     cfg.Tables$$get_TbSkill()   0x6402B0  实例(Tables)   → TbSkill (= [tables+0x40])
+ *     cfg.Tables$$get_TbMagic()   0x602AF0  实例(Tables)   → TbMagic (= [tables+0x38])
+ *   【v2.10.1】后两个在 2.2.7 已被官方删除（元数据查无此名），旧锚点误绑到
+ *   Lexer.get_StringValue / PlayerState.get_AiPlayer —— 已停用，只走字段偏移。
  *   四个 RVA 都有指纹锚点 + GameAssembly SHA256 白名单做 fail-closed；
  *   字段偏移依旧优先按名从 il2cpp 元数据取，取不到才用反汇编常量兜底。
- *   另有 0x8405B0/0x840080（TableMgr::GetSkill/GetMagic）用来「端到端自证」：
+ *   另有 0x84AC80/0x84a750（TableMgr::GetSkill/GetMagic）用来「端到端自证」：
  *   用游戏自己的取值入口回读一遍，日志里直接看到 Expend=1 / HitRatio=100。
  *
  * 不依赖字段名/偏移猜容器：拿到表对象后直接遍历它的所有实例引用字段，对每个字段
@@ -116,38 +118,41 @@
 
 #define GH_LOG_FILE L"hslr-goldhand.log"
 #define GH_CONFIG_FILE L"hslr-goldhand.ini"
-#define GH_VERSION "1.0.12"
+#define GH_VERSION "1.0.14"
 
 /* 表对象入口 RVA（【2.2.0】build 25470727 按 metadata rid-1 重解，
  * tools/analyze/resolve_gh_symbols.py；GetItem 另有游戏调用点双重印证：
- * 新 UseStorageItem 内 call 0x83FFB0。元数据里 static 标志也已核对：
+ * 新 UseStorageItem 内 call 0x84A680。元数据里 static 标志也已核对：
  * Game::get_TableMgr static=True，其余三个是实例方法）。 */
-#define GH_RVA_GET_TABLEMGR 0xC76C40u   /* Game$$get_TableMgr()        静态无参 */
-#define GH_RVA_GET_TABLES   0x842180u   /* TableMgr$$get_Tables()      实例 */
-#define GH_RVA_GET_TBSKILL  0x63F2B0u   /* cfg.Tables$$get_TbSkill()   实例 */
-#define GH_RVA_GET_TBMAGIC  0x601AF0u   /* cfg.Tables$$get_TbMagic()   实例 */
+#define GH_RVA_GET_TABLEMGR 0xC84A60u   /* Game$$get_TableMgr()        静态无参 */
+#define GH_RVA_GET_TABLES   0x84c850u   /* TableMgr$$get_Tables()      实例 */
+/* ⚠ v2.10.1 起停用：2.2.7 已删除这两个 getter，现值分别落在 Lexer.get_StringValue
+ * 与 PlayerState.get_AiPlayer 上（锚点按字节近似误绑）。保留常量只为指纹表完整性，
+ * 运行时不再解引用（见 gh_resolve() 里置 NULL 的那两行）。 */
+#define GH_RVA_GET_TBSKILL  0x6402B0u   /* DEPRECATED: 已不是 get_TbSkill */
+#define GH_RVA_GET_TBMAGIC  0x602AF0u   /* DEPRECATED: 已不是 get_TbMagic */
 
 /* 游戏自己的「按 id 取行」入口（自证用，也是 DoAtkSkillCost / CheckSkillCost
  * 真正走的路径：Game.get_TableMgr() → GetSkill(id) → TbSkill.GetResolved(group, id)，
  * group 取 TableMgr.DataGroup）。反汇编实证：
- *   0x8405B0: rax=[rcx+0x10](m_Tables) → [rax+0x40](TbSkill) → group=[rcx+0x38] → GetResolved
+ *   0x84AC80: rax=[rcx+0x10](m_Tables) → [rax+0x40](TbSkill) → group=[rcx+0x38] → GetResolved
  * 回读到的值就是游戏扣气力 / 判定命中时读到的那个字段。 */
-#define GH_RVA_GETSKILL     0x8405B0u   /* TableMgr$$GetSkill(id)     实例 */
-#define GH_RVA_GETMAGIC     0x840080u   /* TableMgr$$GetMagic(id)     实例 */
-#define GH_RVA_GETITEM      0x83FFB0u   /* TableMgr$$GetItem(id)      实例 */
+#define GH_RVA_GETSKILL     0x84AC80u   /* TableMgr$$GetSkill(id)     实例 */
+#define GH_RVA_GETMAGIC     0x84a750u   /* TableMgr$$GetMagic(id)     实例 */
+#define GH_RVA_GETITEM      0x84A680u   /* TableMgr$$GetItem(id)      实例 */
 
 /* —— v1.0.4 trace 探针目标（只读观测，ini trace=1 才挂钩）——
- * 【2.2.0】四个探针 RVA 已重解；_calcHitRatio 消歧：0x8DC840 由
+ * 【2.2.0】四个探针 RVA 已重解；_calcHitRatio 消歧：0x8E7140 由
  * CombatUtils::_castSkill（新 0x8F4D80）唯一调用，另一同名重载 0x8F38E0 零调用者。
- * _rand(int) 取 0x8E1E60（DoMagicFunc_StealItem 内实际调用的重载）、
- * _rand100=0x8E1C50、DoMagicFunc_StealItem=0x8D7C40（StealItem 内调用点自证）。
+ * _rand(int) 取 0x8EC7D0（DoMagicFunc_StealItem 内实际调用的重载）、
+ * _rand100=0x8EC5C0、DoMagicFunc_StealItem=0x8E2630（StealItem 内调用点自证）。
  * _castSkill (新 0x8F4D80) 的判定链：
  *   hitRatio = _calcHitRatio(DesSkill.Type, magicIdx, &desMagic, atkAttr, defender)
- *   hit      = _rand(100) < hitRatio                  // 0x8E1E60
+ *   hit      = _rand(100) < hitRatio                  // 0x8EC7D0
  *   命中后再走 _castMagic → MagicFunc 分发：
  *     MagicFunc 48 → DoMagicFunc_MagicDamage（伤害）
- *     MagicFunc 50 → DoMagicFunc_StealItem（0x8D7C40，金之手 3601/3801）
- *   偷窃循环里每个道具做 prob = StealRatio + GetRatio + 10 → _rand100(prob)（0x8E1C50）
+ *     MagicFunc 50 → DoMagicFunc_StealItem（0x8E2630，金之手 3601/3801）
+ *   偷窃循环里每个道具做 prob = StealRatio + GetRatio + 10 → _rand100(prob)（0x8EC5C0）
  *   全部失败 ⇒ 把 CombatResult[+0x39]（命中标志，_castMagic 里刚置 1）改回 0
  *            ⇒ 屏幕上就是 MISS。所以「改命中率仍 MISS」必须分清是哪一道失败。
  *
@@ -158,21 +163,21 @@
  * 早退路径（**不清零**命中标志）：判定 == 3 / 道具列表 null / Count == 0；
  * 只有「循环内每个道具的 _rand100 全败」才会清零 = MISS。
  * ⚠ 转发时必须原样带齐 10 个参数：少声明会让 trampoline 读到垃圾 arg9/arg10。 */
-#define GH_RVA_TR_CALCHIT   0x8DC840u
-#define GH_RVA_TR_RANDTO     0x8E1E60u
-#define GH_RVA_TR_RAND100    0x8E1C50u
-#define GH_RVA_TR_STEAL     0x8D7C40u
+#define GH_RVA_TR_CALCHIT   0x8E7140u
+#define GH_RVA_TR_RANDTO     0x8EC7D0u
+#define GH_RVA_TR_RAND100    0x8EC5C0u
+#define GH_RVA_TR_STEAL     0x8E2630u
 
 /* —— v1.0.9 杀敌金币倍数（kill_gold_ratio，默认 10）——
- * 写点定位（2.2.4 / build 25767968，tools/analyze/kill_gold_*）：
+ * 写点定位（2.2.4 / build 26239140，tools/analyze/kill_gold_*）：
  *  StageManager$$GetAtkShowDatas（0x7E40A0..0x7E5F40）内部逐单位计算本次击杀
  *  待入账金币：
  *    r14d = TbPlayer[+0x130]（基础金币） + 被击杀单位[+0xd4]
  *    r14d += r14d * CharEntity.GoldRatio / 100      ; 0x7E4F1B..0x7E4F30
  *    if (entity[+0x20] == 2 即 Camp)                ; 0x7E4F36 / 0x7E5405
- *        带 HardLevelSet.MoneyR 乘算 → add [r12+0x8c], r14d   ; 0x7E5460（8 字节）
+ *        带 HardLevelSet.MoneyR 乘算 → add [r12+0x8c], r14d   ; 0x7EFA04（8 字节）
  *    else
- *        直接                    → add [r13+0x8c], r14d   ; 0x7E592E（7 字节）
+ *        直接                    → add [r13+0x8c], r14d   ; 0x7EFED2（7 字节）
  *  这两个写点是**互斥分支**，同一个值只累加一次；[+0x8c] = 该单位本回合
  *  待入账金币（TurnAddGold）。真入账在 <DoAtkDone>d__490.MoveNext：
  *    mov rax,[rbx+0x48]; mov ecx,[rax+0x8c]; add [r14+0xb8], ecx  ← StageManager.Gold
@@ -183,8 +188,8 @@
  *  patch 手法：写点 7/8 字节整条替换为 `call stub` + nop 填充；stub 内
  *  `edx = g_kill_gold_ratio; imul r14d, edx; add [reg+0x8c], r14d; ret`，
  *  ratio 运行期热改无需重建 stub。ratio==1 时还原原字节（零侵入）。 */
-#define GH_RVA_KILL_W1 0x7E5460u   /* add dword ptr [r12+0x8C], r14d  8 字节 */
-#define GH_RVA_KILL_W2 0x7E592Eu   /* add dword ptr [r13+0x8C], r14d  7 字节 */
+#define GH_RVA_KILL_W1 0x7EFA04u   /* add dword ptr [r12+0x8C], r14d  8 字节 */
+#define GH_RVA_KILL_W2 0x7EFED2u   /* add dword ptr [r13+0x8C], r14d  7 字节 */
 
 /* 收尾校验用的原始字节（fail-closed：不符则不装 patch） */
 static const unsigned char GH_KILL_W1_ORIG[8] =
@@ -220,11 +225,7 @@ static const unsigned char GH_KILL_W2_ORIG[7] =
  * stock build and the build patched by the unrelated "nightmare randomiser"
  * Mod. Anything else disables the Mod entirely (fail-closed). */
 static const char *const gh_accepted_hashes[] = {
-    "1fda3e3add16e97abfd8ced98c24de839f0b079db803ae6f5a7867800fe03f1e",
-    "7333475e7176b1f7395c724470a80fffd08e706295ba58fbbf59f0105e6634f1",
-    "6aea28ddb7951f5df240f2fecc8cb16a79a8ecd0eb1cdc2b1343798a02be198c",
-    "d969e10b94b47d423c701c1dd5fa6986cc8c8c5774519a89b2605fe91285bc09",
-    "b023545ec4bc3bc23bf6193e55bb61e8583173b9dc65b1dec2e452e580296b45"
+    "f6975cf957943a3e9ff038112e9de594b24f51e20f2768bf72760ea2f8ec9bb9"
 };
 
 static HMODULE self, ga;
@@ -379,7 +380,7 @@ static void read_mods(void) {
     int seen_count = 0;
     char seen_ids[400] = "";
     void *fb_mod = NULL;   /* 回退白名单命中的第一个条目 */
-    void *t = FN(0xC76810, void *, void *)(NULL);
+    void *t = FN(0xC84630, void *, void *)(NULL);
     if (t) {
         void *l = PTR(t, 0x18);
         reason = 2;
@@ -751,8 +752,13 @@ static bool resolve_all(void) {
      * check_fingerprints() 处整体停用本卫星，不会走到这里。 */
     gh.get_tblmgr = (void *(*)(void))((BYTE *)ga + rva_of(GH_RVA_GET_TABLEMGR));
     gh.get_tables = (void *(*)(void *))((BYTE *)ga + rva_of(GH_RVA_GET_TABLES));
-    gh.get_tbskill = (void *(*)(void *))((BYTE *)ga + rva_of(GH_RVA_GET_TBSKILL));
-    gh.get_tbmagic = (void *(*)(void *))((BYTE *)ga + rva_of(GH_RVA_GET_TBMAGIC));
+    /* 【v2.10.1】cfg.Tables.get_TbSkill / get_TbMagic 在 2.2.7 已被删除（元数据
+     * 查无此名）。旧锚点按字节近似落到了 Lexer.get_StringValue /
+     * PlayerState.get_AiPlayer 上——拿 cfg.Tables 当 this 去调它们是错的（这次
+     * 只是恰好返回 NULL、才回退到字段偏移，verify 才碰巧通过）。这里直接不解析
+     * getter，一律走下面的字段偏移路径，消除这颗定时炸弹。 */
+    gh.get_tbskill = NULL;
+    gh.get_tbmagic = NULL;
     gh.get_skill = (void *(*)(void *, int))((BYTE *)ga + rva_of(GH_RVA_GETSKILL));
     gh.get_magic = (void *(*)(void *, int))((BYTE *)ga + rva_of(GH_RVA_GETMAGIC));
     gh.get_item = (void *(*)(void *, int))((BYTE *)ga + rva_of(GH_RVA_GETITEM));
@@ -1520,7 +1526,7 @@ __declspec(dllexport) void gh_frame_tick(void) {
 static DWORD WINAPI worker(void *unused) {
     (void)unused;
     hslr_log_open(GH_LOG_FILE);
-    logmsg("HSLR GoldHand %s; data-patching + kill-gold xN satellite; game 2.2.4 / build 25767968",
+    logmsg("HSLR GoldHand %s; data-patching + kill-gold xN satellite; game 2.2.7 / build 26239140",
            GH_VERSION);
     hslr_log_self_path();
     config_setup();

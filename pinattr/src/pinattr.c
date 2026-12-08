@@ -1,5 +1,5 @@
 /* PinAttr - Fixed attribute gain for "之源 / 之魂" consumables in
- * The Legend of Fancy Realm Remake (HSLR 2.2.4 / build 25767968).
+ * The Legend of Fancy Realm Remake (HSLR 2.2.7 / build 26239140).
  *
  * 问题：游戏中「力之源」这类道具使用时随机加 1~5 点属性；因为游戏允许随时
  * 存/读档，玩家可以反复 SL 刷出最大值——随机在这里只增加操作负担，没有乐趣。
@@ -8,11 +8,11 @@
  * === 实现（全部结论来自 hotkey/docs/属性道具稳定加值调研.md，反汇编实证）===
  *
  * 落档链路（【2.2.0】RVA 为 build 25470727 重解值，括号内为 2.1.5 旧值）：
- *   背包：StorageViewModel::UsePlayerBagItem(0xA5D420，旧 0xA4B3A0)
+ *   背包：StorageViewModel::UsePlayerBagItem(0xA69080，旧 0xA4B3A0)
  *           → ItemUtils::UseItem 只负责消耗道具
- *           → CombatUtils::CastOnByItem(0x8D45F0，旧 0x8E2930) 演出/施放
- *           → game.FightAttr::AddByType(0xC60C50，旧 0xC17790) 永久属性落档 ★
- *   仓库：ItemUtils::UseStorageItem(0xB95590，旧 0xB78FC0)（静态，自带消耗+演出+落档）
+ *           → CombatUtils::CastOnByItem(0x8DEFE0，旧 0x8E2930) 演出/施放
+ *           → game.FightAttr::AddByType(0xC67BB0，旧 0xC17790) 永久属性落档 ★
+ *   仓库：ItemUtils::UseStorageItem(0xBA3E60，旧 0xB78FC0)（静态，自带消耗+演出+落档）
  *
  * 三个 hook（方案 A''：双入口包裹 + itemId 映射钳值）：
  *   hook① UsePlayerBagItem  detour: 读第 3 参 itemId → 命中映射则置标志并记值
@@ -55,17 +55,13 @@
 
 #define PA_LOG_FILE L"hslr-pinattr.log"
 #define PA_CONFIG_FILE L"hslr-pinattr.ini"
-#define PA_VERSION "1.0.14"
+#define PA_VERSION "1.0.15"
 
 /* Accepted GameAssembly.dll builds. Same pair the wait-hotkey / speed mods
  * accept: the stock build and the build patched by the unrelated "nightmare
  * randomiser" Mod. Anything else disables the Mod entirely. */
 static const char *const pa_accepted_hashes[] = {
-    "1fda3e3add16e97abfd8ced98c24de839f0b079db803ae6f5a7867800fe03f1e",
-    "7333475e7176b1f7395c724470a80fffd08e706295ba58fbbf59f0105e6634f1",
-    "6aea28ddb7951f5df240f2fecc8cb16a79a8ecd0eb1cdc2b1343798a02be198c",
-    "d969e10b94b47d423c701c1dd5fa6986cc8c8c5774519a89b2605fe91285bc09",
-    "b023545ec4bc3bc23bf6193e55bb61e8583173b9dc65b1dec2e452e580296b45"
+    "f6975cf957943a3e9ff038112e9de594b24f51e20f2768bf72760ea2f8ec9bb9"
 };
 
 static HMODULE self, ga;
@@ -226,8 +222,8 @@ static pa_use_storage_fn orig_use_storage;
  * 逐个累进 +0x60——理论上 +5 应当生效，实测没有。本诊断在命中窗口里对
  * charData 的四个 FightAttr* 容器做「原函数前/后」快照，一次使用即可看出
  * +5 落在哪、+2 从哪冒出来。
- * 调用形态照抄游戏本体：wrapper = Game$$get_GPlayData(0)（新 0xC76230，
- * 游戏调用时 ecx=0），charData = GPlayData::GetCharData(wrapper, charId, 0)（新 0xB0D160）。*/
+ * 调用形态照抄游戏本体：wrapper = Game$$get_GPlayData(0)（新 0xC84050，
+ * 游戏调用时 ecx=0），charData = GPlayData::GetCharData(wrapper, charId, 0)（新 0xB111B0）。*/
 typedef void *(*pa_get_wrapper_fn)(int);
 typedef void *(*pa_get_char_data_fn)(void *, int, unsigned);
 
@@ -252,10 +248,10 @@ static bool hk_use_storage(int item_id, int char_id, void *result_list) {
     if (feature_on()) hit = pa_enter(item_id);
     void *cd = NULL;
     if (hit && config.verbose_log) {
-        /* 【2.2.0】get_GPlayData 0xC76230 / GPlayData::GetCharData 0xB0D160（重解） */
-        void *wrapper = ((pa_get_wrapper_fn)((BYTE *)ga + rva_of(0xC76230)))(0);
+        /* 【2.2.0】get_GPlayData 0xC84050 / GPlayData::GetCharData 0xB111B0（重解） */
+        void *wrapper = ((pa_get_wrapper_fn)((BYTE *)ga + rva_of(0xC84050)))(0);
         if (wrapper)
-            cd = ((pa_get_char_data_fn)((BYTE *)ga + rva_of(0xB0D160)))(wrapper, char_id, 0);
+            cd = ((pa_get_char_data_fn)((BYTE *)ga + rva_of(0xB111B0)))(wrapper, char_id, 0);
         if (cd) {
             logmsg("---- use %d begin charData=%016llx ----",
                    item_id, (unsigned long long)(uintptr_t)cd);
@@ -484,7 +480,7 @@ static void read_mods(void) {
     int seen_count = 0;
     char seen_ids[400] = "";
     void *fb_mod = NULL;   /* 【v2.3.0】回退白名单命中的第一个条目 */
-    void *t = FN(0xC76810, void *, void *)(NULL);
+    void *t = FN(0xC84630, void *, void *)(NULL);
     if (t) {
         void *l = PTR(t, 0x18);
         reason = 2;
@@ -766,7 +762,7 @@ static void config_maybe_reload(void) {
  * 该锚点列在 rva_anchors.h 里、参与启动时的整体构建健康判定（rva_all_ok），
  * 下面这行 rva_of() 的唯一作用就是让锚点提取工具继续认得它。 */
 static uintptr_t frame_count(void) {
-    (void)rva_of(0x3FFA550);
+    (void)rva_of(0x4002840);
     return (uintptr_t)GetTickCount64();
 }
 
@@ -780,7 +776,7 @@ static bool process_focused = true;
  * 返回，绝不调用任何尚未解析的地址。 */
 static bool pa_reloc_ok = false;
 
-/* v2.0.3 整合：输入对（0x65A4E0/0x657a40）钩子收归伞形 DLL 独占——三个独立
+/* v2.0.3 整合：输入对（0x65C3A0/0x659900）钩子收归伞形 DLL 独占——三个独立
  * MinHook 实例并行钩同一目标地址，目标上最终只有一个 JMP，最后写入者的
  * detour 存活、其余静默失效（v2.0.2 实机实锤）。本模块经导出函数
  * pa_input_focus / pa_frame_tick 接收事件，自身不再钩输入对。 */
@@ -829,7 +825,7 @@ static bool addhook(uintptr_t rva, void *fn, void **original) {
 static DWORD WINAPI worker(void *unused) {
     (void)unused;
     hslr_log_open(PA_LOG_FILE);
-    logmsg("HSLR PinAttr %s; independent d3d11.dll; game 2.2.4 / build 25767968", PA_VERSION);
+    logmsg("HSLR PinAttr %s; independent d3d11.dll; game 2.2.7 / build 26239140", PA_VERSION);
     hslr_log_self_path();
     config_setup();
     pa_fallback_init();           /* 【v2.3.0】modId 自愈白名单（静态 UTF-8 → UTF-16） */
@@ -869,10 +865,10 @@ static DWORD WINAPI worker(void *unused) {
      * v2.0.3：输入帧/焦点事件不再自己钩（收归伞形 DLL 独占，见 pa_input_focus 注释）。
      * 【2.2.0】四个入口 RVA 按 build 25470727 metadata 重解（rid-1→methodPointers，
      * 与 fingerprints.h 的静态字节双重验证一致，tools/analyze/resolve_gh_symbols.py）。 */
-    if (!addhook(0xA5D420, hk_use_bag, (void **)&orig_use_bag) ||        /* UsePlayerBagItem */
-        !addhook(0xB95590, hk_use_storage, (void **)&orig_use_storage) || /* UseStorageItem */
-        !addhook(0xC60C50, hk_add_by_type, (void **)&orig_add_by_type) || /* FightAttr$$AddByType */
-        !addhook(0x8D45F0, hk_cast_on_item, (void **)&orig_cast_on_item) || /* CastOnByItem */
+    if (!addhook(0xA69080, hk_use_bag, (void **)&orig_use_bag) ||        /* UsePlayerBagItem */
+        !addhook(0xBA3E60, hk_use_storage, (void **)&orig_use_storage) || /* UseStorageItem */
+        !addhook(0xC67BB0, hk_add_by_type, (void **)&orig_add_by_type) || /* FightAttr$$AddByType */
+        !addhook(0x8DEFE0, hk_cast_on_item, (void **)&orig_cast_on_item) || /* CastOnByItem */
         MH_EnableHook(MH_ALL_HOOKS) != MH_OK) {
         MH_DisableHook(MH_ALL_HOOKS);
         MH_Uninitialize();
